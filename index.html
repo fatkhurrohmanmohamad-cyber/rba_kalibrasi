@@ -8,7 +8,7 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     @media print {
-      body { background: #fff !important; color: #000 !important; font-family: "Arial"!important; }
+      body { background: #fff !important; color: #000 !important; font-family: "Arial", !important; }
       .no-print { display: none !important; }
       .print-area { box-shadow: none !important; border: none !important; padding: 0 !important; margin: 0 !important; max-width: 100% !important; }
       @page { size: A4; margin: 1.2cm; }
@@ -190,7 +190,7 @@
             <p class="text-xs text-slate-500">Hanya menampilkan <strong>Kode Rekening</strong> dan <strong>Nama Rekening</strong> dengan kolom <strong>Sebelum Perubahan</strong> dan <strong>Setelah Perubahan</strong> yang dipisahkan untuk sumber dana <strong>BLUD</strong> dan <strong>APBD</strong>.</p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button onclick="openTab('rincian')" class="bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold px-3 py-2 rounded-lg">Ubah Angka Item</button>
+            <button onclick="openTab('rincian')" class="bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold px-3 py-2 rounded-lg">+ Tambah / Ubah Item Rincian</button>
             <button onclick="saveAndSync()" class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold px-3 py-2 rounded-lg">Simpan &amp; Sinkron</button>
             <button onclick="window.print()" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-4 py-2 rounded-lg">Cetak / Simpan PDF</button>
           </div>
@@ -820,6 +820,53 @@ function doPost(e) {
       return { sebelum, sesudah, diff: sesudah - sebelum, count: items.length };
     }
 
+    // Menggabungkan hierarki bawaan dengan Kode Rekening baru dari Sheet Rincian Belanja
+    function getEffectiveHierarki() {
+      const list = state.belanjaHierarki.map(b => ({ ...b, kode: String(b.kode || '').trim() }));
+      const existingCodes = new Set(list.map(b => b.kode));
+      const dynamicMap = new Map();
+
+      state.rincian.forEach(r => {
+        const rk = String(r.kodeInduk || '').trim();
+        if (!rk || existingCodes.has(rk)) return;
+        if (!dynamicMap.has(rk)) {
+          const dots = rk.split('.').length - 1;
+          dynamicMap.set(rk, {
+            kode: rk,
+            uraian: (r.namaRekening || 'Rekening Tambahan').trim(),
+            level: Math.min(Math.max(dots, 1), 6),
+            isParent: false,
+            isDynamic: true
+          });
+        }
+      });
+
+      if (dynamicMap.size === 0) return list;
+
+      const result = [...list];
+      dynamicMap.forEach(dyn => {
+        // Cari posisi terbaik tepat setelah grup parent terdekatnya
+        let insertIdx = -1;
+        const parts = dyn.kode.split('.');
+        for (let len = parts.length - 1; len >= 1; len--) {
+          const prefix = parts.slice(0, len).join('.');
+          for (let i = result.length - 1; i >= 0; i--) {
+            if (result[i].kode === prefix || result[i].kode.startsWith(prefix + '.')) {
+              insertIdx = i + 1;
+              break;
+            }
+          }
+          if (insertIdx !== -1) break;
+        }
+        if (insertIdx !== -1) {
+          result.splice(insertIdx, 0, dyn);
+        } else {
+          result.push(dyn);
+        }
+      });
+      return result;
+    }
+
     function renderAll() {
       const t = getTotals();
       document.getElementById('kpiPendSebelum').textContent = rp(t.pendSeb);
@@ -880,7 +927,7 @@ function doPost(e) {
 
     function buildRbaBelanjaRows(source, totalSeb, totalSes) {
       let html = '';
-      state.belanjaHierarki.forEach(b => {
+      getEffectiveHierarki().forEach(b => {
         const agg = aggregateByKode(b.kode, source);
         if (agg.sebelum === 0 && agg.sesudah === 0) return;
         html += `
@@ -932,7 +979,7 @@ function doPost(e) {
 
     function buildPergeseranRows(source) {
       let html = '';
-      state.belanjaHierarki.forEach(b => {
+      getEffectiveHierarki().forEach(b => {
         const agg = aggregateByKode(b.kode, source);
         if (agg.sebelum === 0 && agg.sesudah === 0) return;
         html += `
@@ -947,7 +994,10 @@ function doPost(e) {
       if (!html) {
         return `<tr><td colspan="5" class="text-center text-slate-400 italic py-4">Tidak ada rekening belanja pada sumber dana ${source}.</td></tr>`;
       }
-      const totAgg = aggregateByKode('5', source);
+      const tAll = getTotals();
+      const totAgg = source === 'APBD'
+        ? { sebelum: tAll.belApbdSeb, sesudah: tAll.belApbdSes, diff: tAll.belApbdSes - tAll.belApbdSeb }
+        : { sebelum: tAll.belBludSeb, sesudah: tAll.belBludSes, diff: tAll.belBludSes - tAll.belBludSeb };
       const bg = source === 'APBD' ? 'bg-sky-50 text-sky-900' : 'bg-emerald-50 text-emerald-900';
       return html + `
       <tr class="font-bold ${bg}">
@@ -1042,8 +1092,8 @@ function doPost(e) {
         const extraOpt = SUMBER_OPTIONS.includes(r.sumberDana) ? '' : `<option value="${r.sumberDana}" selected>${r.sumberDana}</option>`;
         return `
         <tr class="${isAPBD(r.sumberDana) ? 'bg-sky-50/40' : ''}">
-          <td class="font-mono"><input type="text" value="${r.kodeInduk}" onchange="state.rincian[${i}].kodeInduk=this.value; saveLocal(); renderAll();" class="w-full border border-slate-200 rounded px-1 py-0.5 text-[11px]" /></td>
-          <td><input type="text" value="${r.namaRekening}" onchange="state.rincian[${i}].namaRekening=this.value; saveLocal();" class="w-full border border-slate-200 rounded px-1 py-0.5 text-[11px]" /></td>
+          <td class="font-mono"><input type="text" value="${r.kodeInduk}" onchange="state.rincian[${i}].kodeInduk=this.value.trim(); saveLocal(); renderAll();" class="w-full border border-slate-200 rounded px-1 py-0.5 text-[11px]" /></td>
+          <td><input type="text" value="${r.namaRekening}" onchange="state.rincian[${i}].namaRekening=this.value; saveLocal(); renderAll();" class="w-full border border-slate-200 rounded px-1 py-0.5 text-[11px]" /></td>
           <td class="font-mono"><input type="text" value="${r.kodeItem}" onchange="state.rincian[${i}].kodeItem=this.value; saveLocal();" class="w-full border border-slate-200 rounded px-1 py-0.5 text-[11px]" /></td>
           <td><input type="text" value="${r.uraian}" onchange="state.rincian[${i}].uraian=this.value; saveLocal();" class="w-full border border-slate-200 rounded px-1 py-0.5 text-[11px]" /></td>
           <td>
@@ -1153,7 +1203,7 @@ function doPost(e) {
         </tr>`;
       });
 
-      state.belanjaHierarki.forEach(b => {
+      getEffectiveHierarki().forEach(b => {
         const blud = aggregateByKode(b.kode, 'BLUD');
         const apbd = aggregateByKode(b.kode, 'APBD');
         const totSeb = blud.sebelum + apbd.sebelum;
