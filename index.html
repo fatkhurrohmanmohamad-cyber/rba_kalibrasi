@@ -739,6 +739,14 @@ function doPost(e) {
     ];
 
     let state = JSON.parse(localStorage.getItem('sip_rba_kalibrasi_v6')) || structuredClone(DEFAULT_DATA);
+    // Perbaikan otomatis kode induk Belanja Barang Habis Pakai dari data lama
+if (state && Array.isArray(state.belanjaHierarki)) {
+  const bhp = state.belanjaHierarki.find(b => b.uraian === "Belanja Barang Habis Pakai" && b.kode === "5.1.02.01.01");
+  if (bhp) {
+    bhp.kode = "5.1.02.01";
+    saveLocal();
+  }
+}
     let chartSummary, chartBelanja;
 
     const rp = (n) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(n || 0);
